@@ -88,7 +88,7 @@ const mlabel=(m,short)=>{const[y,n]=m.split('-').map(Number);return new Date(y,n
 const dayIn=(m,day)=>{const[y,n]=m.split('-').map(Number);return m+'-'+pad(Math.min(day||1,new Date(y,n,0).getDate()))};
 const slot=(p,m)=>{const n=mi(m)-mi(p.start);return n>=0&&n%FREQ[p.freq].m===0&&(!p.end||m<=p.end)};
 const amountFor=(p,m)=>{let a=p.amount;(p.changes||[]).slice().sort((x,y)=>x.from<y.from?-1:1).forEach(c=>{if(c.from<=m)a=c.amount});return a};
-let S={cur:'Ft',accounts:[],providers:[],bills:[]},view='all',mon=today().slice(0,7),ready=false,ref=null,saveT;
+let S={cur:'Ft',accounts:[],providers:[],bills:[]},view='all',mode='month',up=14,mon=today().slice(0,7),ready=false,ref=null,saveT;
 
 function fd(s){const d=parse(s),o={day:'numeric',month:'short'};if(d.getFullYear()!==new Date().getFullYear())o.year='numeric';return d.toLocaleDateString(undefined,o)}
 function rel(s){const n=diff(s);return n===0?'today':n===1?'tomorrow':n===-1?'yesterday':n>0?'in '+n+' days':Math.abs(n)+' days ago'}
@@ -193,7 +193,7 @@ function adhoc(){if(!S.accounts.length){toast('Create an account first');return}
     {key:'due',label:'Due date',type:'date',value:dayIn(mon,parseInt(today().slice(8)))},
     {key:'month',label:'Belongs to month',type:'month',value:mon}]},v=>{
     S.bills.push({id:uid(),pid:null,adhoc:true,name:v.name,acc:v.acc,month:v.month,status:parseFloat(v.amount)<0?'paid':'awaiting',amount:parseFloat(v.amount)||0,due:v.due,paid:parseFloat(v.amount)<0?today():null});mon=v.month})}
-function record(id){const p=prov(id),m=mon;
+function record(id,m){const p=prov(id);m=m||mon;
   openForm({title:'Invoice received: '+p.name,submit:'Save as awaiting payment',fields:[
     {key:'amount',label:'Actual amount',type:'number',value:amountFor(p,m)},
     {key:'due',label:'Actual due date',type:'date',value:dayIn(m,p.day)}],
@@ -214,7 +214,7 @@ function items(m){const inV=a=>view==='all'||a===view;
     e:S.providers.filter(p=>inV(p.acc)&&slot(p,m)&&!S.bills.some(x=>x.pid===p.id&&x.month===m)).map(p=>({p,date:dayIn(m,p.day)}))}}
 function attn(m){const T=today(),{b,e}=items(m);return e.filter(x=>x.date<T).length+b.filter(x=>x.status==='awaiting'&&x.due<T).length}
 function row(k,name,acc,meta,amt,est,btns){
-  return `<li class="row ${k}"><div class="main"><b>${esc(name)}</b>${view==='all'&&acc?`<span class="acc">${esc(accName(acc))}</span>`:''}<div class="meta">${meta}</div></div><div class="side"><div class="amt">${amt==null?'':money(amt)}${est?'<small> est.</small>':''}</div><div class="btns">${btns}</div></div></li>`}
+  return `<li class="row ${k}"><div class="main"><b>${esc(name)}</b>${(view==='all'||mode==='up')&&acc?`<span class="acc">${esc(accName(acc))}</span>`:''}<div class="meta">${meta}</div></div><div class="side"><div class="amt">${amt==null?'':money(amt)}${est?'<small> est.</small>':''}</div><div class="btns">${btns}</div></div></li>`}
 const btn=(a,id,l,pri)=>`<button class="${pri?'pri':''}" data-act="${a}" data-id="${id}">${l}</button>`;
 const sec=(t,n,items,emptyMsg)=>`<h2>${t} <span>${n}</span></h2>`+(items.length?`<ul>${items.join('')}</ul>`:`<p class="empty">${emptyMsg}</p>`);
 
@@ -222,11 +222,31 @@ function monthPick(){const cy=+today().slice(0,4),[my,mm]=mon.split('-').map(Num
   let ms='',ys='';for(let i=1;i<=12;i++)ms+=`<option value="${i}"${i===mm?' selected':''}>${new Date(2000,i-1,1).toLocaleDateString(undefined,{month:'long'})}</option>`;
   for(let y=y0;y<=y1;y++)ys+=`<option${y===my?' selected':''}>${y}</option>`;
   return `<select id="pm" aria-label="Month">${ms}</select><select id="py" aria-label="Year">${ys}</select>`}
+function renderUp(){
+  const T=today(),cm=T.slice(0,7),ed=parse(T);ed.setDate(ed.getDate()+up);const end=iso(ed),em=end.slice(0,7),it=[];
+  S.bills.forEach(b=>{if(b.status==='awaiting'&&b.due<=end)it.push({d:b.due,b})});
+  let lo=cm;S.providers.forEach(p=>{if(p.start<lo)lo=p.start});S.bills.forEach(b=>{if(b.month<lo)lo=b.month});if(mi(lo)<mi(cm)-36)lo=shift(cm,-36);
+  for(let m=lo;mi(m)<=mi(em);m=shift(m,1))S.providers.forEach(p=>{if(slot(p,m)&&!S.bills.some(x=>x.pid===p.id&&x.month===m)){const d=dayIn(m,p.day);if(d<=end)it.push({d,p,m})}});
+  it.sort((a,b)=>a.d<b.d?-1:a.d>b.d?1:0);
+  const late=it.filter(x=>x.d<T),soon=it.filter(x=>x.d>=T);
+  const mk=x=>{if(x.b){const b=x.b,o=b.due<T;return row(o?'bad':'wait',b.name,b.acc,(o?`Payment was due ${fd(b.due)} (${rel(b.due)})`:`Due ${fd(b.due)} (${rel(b.due)})`)+(b.adhoc?' · one-off':''),b.amount,false,btn('pay',b.id,'Mark paid',1)+btn('bedit',b.id,'Edit'))}
+    const p=x.p,o=x.d<T;return row(o?'bad':'idle',p.name,p.acc,o?`Invoice expected ${fd(x.d)} (${rel(x.d)}), not received`:`Expected ${fd(x.d)} (${rel(x.d)}), not received yet`,amountFor(p,x.m),true,btn('rec',p.id+'|'+x.m,'Record invoice',o)+btn('pedit',p.id,'Edit'))};
+  const bl=it.filter(x=>x.b),ex=it.filter(x=>!x.b&&x.d>=T);
+  const sumB=bl.reduce((s,x)=>s+x.b.amount,0),sumE=ex.reduce((s,x)=>s+amountFor(x.p,x.m),0);
+  let h=`<div class="tabs" style="margin-top:14px">`+[7,14,30].map(n=>`<button aria-pressed="${up===n}" data-act="win" data-id="${n}">Next ${n} days</button>`).join('')+`</div>`;
+  h+=`<div class="sum"><div class="bad"><b>${late.length}</b><small>overdue or not received</small></div><div class="wait"><b>${money(sumB)}</b><small>to pay (${bl.length})</small></div><div><b>${money(sumE)}</b><small>expected, not received (${ex.length})</small></div></div>`;
+  if(late.length)h+=`<h2>Overdue or not received <span>${late.length}</span></h2><ul>${late.map(mk).join('')}</ul>`;
+  const g={};soon.forEach(x=>(g[x.d]=g[x.d]||[]).push(x));
+  Object.keys(g).sort().forEach(d=>{const n=diff(d),l=n===0?'Today':n===1?'Tomorrow':parse(d).toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'short'});h+=`<h2>${l} <span>${g[d].length}</span></h2><ul>${g[d].map(mk).join('')}</ul>`});
+  if(!it.length)h+=`<p class="empty">Nothing due in the next ${up} days.</p>`;
+  $('#app').innerHTML=h;
+}
 function render(){
   $('#cur').value=S.cur;
-  $('#tabs').innerHTML=[`<button aria-pressed="${view==='all'}" data-act="tab" data-id="all">All</button>`,...S.accounts.map(a=>`<button aria-pressed="${view===a.id}" data-act="tab" data-id="${a.id}">${esc(a.name)}</button>`),`<button data-act="adda">+ Account</button>`].join('');
+  $('#tabs').innerHTML=[`<button aria-pressed="${mode==='up'}" data-act="upTab">Coming up</button>`,`<button aria-pressed="${mode==='month'&&view==='all'}" data-act="tab" data-id="all">All</button>`,...S.accounts.map(a=>`<button aria-pressed="${mode==='month'&&view===a.id}" data-act="tab" data-id="${a.id}">${esc(a.name)}</button>`),`<button data-act="adda">+ Account</button>`].join('');
   if(!ready)return;
   if(!S.accounts.length){$('#app').innerHTML=`<p class="empty">Start by creating an account to group your costs, for example “Personal” for phone and subscriptions and “Apartment” for rent and utilities. Then add the providers you expect invoices from.</p><div class="bar"><button class="pri" data-act="adda">Create first account</button><button data-act="imp">Import backup</button></div>`;return}
+  if(mode==='up'){renderUp();return}
   const T=today(),cm=T.slice(0,7),{b:B,e:E}=items(mon);
   const missing=E.filter(x=>x.date<T).map(x=>({d:x.date,h:row('bad',x.p.name,x.p.acc,`Invoice expected ${fd(x.date)} (${rel(x.date)}), not recorded yet`,amountFor(x.p,mon),true,btn('rec',x.p.id,'Record invoice',1)+btn('pedit',x.p.id,'Edit'))}));
   const over=B.filter(b=>b.status==='awaiting'&&b.due<T).map(b=>({d:b.due,h:row('bad',b.name,b.acc,`Payment was due ${fd(b.due)} (${rel(b.due)})${b.adhoc?' · one-off':''}`,b.amount,false,btn('pay',b.id,'Mark paid',1)+btn('bedit',b.id,'Edit'))}));
@@ -252,7 +272,7 @@ function render(){
   $('#app').innerHTML=h;
 }
 document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(!b)return;const id=b.dataset.id;
-  ({tab:()=>{view=id;render()},adda:addAccount,edita:editAccount,addp:addProvider,addo:adhoc,rec:()=>record(id),pedit:()=>provForm(prov(id)),pay:()=>pay(id),bedit:()=>editBill(id),
+  ({tab:()=>{view=id;mode='month';render()},upTab:()=>{mode='up';render()},win:()=>{up=+id;render()},adda:addAccount,edita:editAccount,addp:addProvider,addo:adhoc,rec:()=>{const[a,m]=id.split('|');record(a,m)},pedit:()=>provForm(prov(id)),pay:()=>pay(id),bedit:()=>editBill(id),
     prev:()=>{mon=shift(mon,-1);render()},next:()=>{mon=shift(mon,1);render()},now:()=>{mon=today().slice(0,7);render()},goto:()=>{mon=id;render()},
     unskip:()=>{S.bills=S.bills.filter(x=>x.id!==id);save();render()},exj:exportJson,exc:exportCsv,imp:importDlg})[b.dataset.act]()});
 $('#cur').addEventListener('change',e=>{S.cur=e.target.value.trim()||'Ft';save();render()});
