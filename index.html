@@ -67,7 +67,7 @@ textarea{resize:vertical}
   <div class="tabs" id="tabs"></div>
   <div id="app"><p class="empty">Loading…</p></div>
   <div class="foot"><span id="st"></span><label style="margin:0;display:flex;align-items:center;gap:8px">Currency <input id="cur" style="width:70px;margin:0;padding:4px 8px" maxlength="4"></label></div>
-  <div class="bar"><button data-act="exj">Export backup</button><button data-act="exc">Export CSV</button><button data-act="imp">Import backup</button></div>
+  <div class="bar"><button data-act="exj">Export backup</button><button data-act="exc">Export CSV</button><button data-act="exi">Export calendar (.ics)</button><button data-act="imp">Import backup</button></div>
 </div>
 <dialog id="dlg"><form id="frm"></form></dialog>
 <div id="toast" role="status"></div>
@@ -151,6 +151,17 @@ function exportJson(){const text=JSON.stringify({app:'overhead-tracker',version:
 function exportCsv(){const r=[['month','account','provider','status','amount','due date','paid date'],...S.bills.slice().sort((a,b)=>a.month<b.month?-1:a.month>b.month?1:0).map(b=>[b.month,accName(b.acc),b.name,b.status,b.amount,b.due||'',b.paid||''])];
   const text='\ufeff'+r.map(x=>x.map(csvc).join(',')).join('\r\n');
   saveFile('overhead-bills-'+today()+'.csv',text,'text/csv','CSV file','Bills (CSV)')}
+function exportIcs(){
+  const T=today(),cm=T.slice(0,7),ed=parse(T);ed.setDate(ed.getDate()+93);const end=iso(ed);
+  const ymd=s=>s.replace(/-/g,''),nxt=s=>{const d=parse(s);d.setDate(d.getDate()+1);return ymd(iso(d))};
+  const q=t=>String(t).replace(/\\/g,'\\\\').replace(/;/g,'\\;').replace(/,/g,'\\,').replace(/\n/g,'\\n');
+  const stamp=new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d+/,''),ev=[];
+  const add=(uid,date,title,desc,trig)=>ev.push(['BEGIN:VEVENT','UID:'+uid+'@overhead-tracker','DTSTAMP:'+stamp,'DTSTART;VALUE=DATE:'+ymd(date),'DTEND;VALUE=DATE:'+nxt(date),'SUMMARY:'+q(title),'DESCRIPTION:'+q(desc),'BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:'+q(title),'TRIGGER:'+trig,'END:VALARM','END:VEVENT'].join('\r\n'));
+  S.bills.forEach(b=>{if(b.status==='awaiting')add('due-'+b.id,b.due,'Pay '+b.name+' – '+money(b.amount),accName(b.acc)+' · due '+b.due,'-P1DT15H')});
+  for(let m=cm;mi(m)<=mi(end.slice(0,7));m=shift(m,1))S.providers.forEach(p=>{if(slot(p,m)&&!S.bills.some(x=>x.pid===p.id&&x.month===m)){const d=dayIn(m,p.day);if(d>=T&&d<=end)add('exp-'+p.id+'-'+m,d,'Invoice expected: '+p.name+' (~'+money(amountFor(p,m))+')',accName(p.acc),'PT9H')}});
+  if(!ev.length){toast('Nothing to export');return}
+  const text=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Overhead tracker//EN','CALSCALE:GREGORIAN',...ev,'END:VCALENDAR'].join('\r\n')+'\r\n';
+  saveFile('overhead-calendar-'+today()+'.ics',text,'text/calendar','Calendar file','Calendar (ICS)')}
 function importDlg(){const f=$('#frm');
   f.innerHTML=`<h3>Import backup</h3><label>Backup file (.json)<input type="file" id="imf" accept=".json,application/json"></label><label>Or paste the backup text<textarea rows="4" id="imt"></textarea></label><p class="meta">Importing replaces everything currently in the tracker.</p><div class="dbtn"><button type="button" data-x="cancel">Cancel</button><span class="sp"></span><button class="pri" type="submit">Replace with import</button></div>`;
   f.onclick=closeBtn;
@@ -280,7 +291,7 @@ function render(){
 document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(!b)return;const id=b.dataset.id;
   ({tab:()=>{view=id;mode='month';render()},provTab:()=>{mode='prov';render()},pf:()=>{pf=id==='*'?[]:pf.includes(id)?pf.filter(x=>x!==id):[...pf,id];render()},pr:()=>{const cm=today().slice(0,7);if(id==='y'){from=cm.slice(0,4)+'-01';to=cm.slice(0,4)+'-12'}else if(id==='12'){from=shift(cm,-11);to=cm}else{let lo=cm,hi=cm;S.providers.forEach(p=>{if(p.start<lo)lo=p.start});S.bills.forEach(b=>{if(b.month<lo)lo=b.month;if(b.month>hi)hi=b.month});from=lo;to=hi}render()},adda:addAccount,edita:editAccount,addp:addProvider,addo:adhoc,rec:()=>{const[a,m]=id.split('|');record(a,m)},pedit:()=>provForm(prov(id)),pay:()=>pay(id),bedit:()=>editBill(id),
     prev:()=>{mon=shift(mon,-1);render()},next:()=>{mon=shift(mon,1);render()},now:()=>{mon=today().slice(0,7);render()},goto:()=>{mon=id;render()},
-    unskip:()=>{S.bills=S.bills.filter(x=>x.id!==id);save();render()},exj:exportJson,exc:exportCsv,imp:importDlg})[b.dataset.act]()});
+    unskip:()=>{S.bills=S.bills.filter(x=>x.id!==id);save();render()},exj:exportJson,exc:exportCsv,exi:exportIcs,imp:importDlg})[b.dataset.act]()});
 document.addEventListener('change',e=>{if(e.target.id==='pFrom'||e.target.id==='pTo'){const v=e.target.value;if(v){if(e.target.id==='pFrom')from=v;else to=v;render()}}});
 $('#cur').addEventListener('change',e=>{S.cur=e.target.value.trim()||'Ft';save();render()});
 document.addEventListener('change',e=>{if(e.target.id==='pm'||e.target.id==='py'){mon=$('#py').value+'-'+pad($('#pm').value);render()}});
@@ -291,14 +302,14 @@ async function init(){
   try{
     if(window.claude&&claude.use){
       const db=await claude.use('db'),user=await claude.use('user');
-      if(db&&user){const id=await user.id();if(id)ref=db.doc('data/users/'+id+'/tracker/main')}
+      if(db&&user){const id=await user.id();if(id)ref=db.doc('data/users/'+id+'/tracker')}
     }
   }catch(e){ref=null}
   if(ref){try{const s=await Promise.race([ref.get(),new Promise((_,r)=>setTimeout(r,10000))]);if(s.exists&&s.data().json)loaded=JSON.parse(s.data().json)}catch(e){ref=null}}
-  if(!ref){try{const t=localStorage.getItem('oh-tracker');if(t)loaded=JSON.parse(t)}catch(e){}}
+  if(!loaded){try{const t=localStorage.getItem('oh-tracker');if(t)loaded=JSON.parse(t)}catch(e){}}
   if(loaded&&Array.isArray(loaded.accounts)){S=norm(loaded);if(S.cur==='€')S.cur='Ft'}
   setSt(ref?'Saved to your account':'Saved on this device only');
-  ready=true;render();
+  ready=true;render();if(ref&&loaded)save();
 }
 init();
 </script>
