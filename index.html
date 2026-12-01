@@ -157,9 +157,8 @@ function exportIcs(){
   const q=t=>String(t).replace(/\\/g,'\\\\').replace(/;/g,'\\;').replace(/,/g,'\\,').replace(/\n/g,'\\n');
   const stamp=new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d+/,''),ev=[];
   const add=(uid,date,title,desc,trig)=>ev.push(['BEGIN:VEVENT','UID:'+uid+'@overhead-tracker','DTSTAMP:'+stamp,'DTSTART;VALUE=DATE:'+ymd(date),'DTEND;VALUE=DATE:'+nxt(date),'SUMMARY:'+q(title),'DESCRIPTION:'+q(desc),'BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:'+q(title),'TRIGGER:'+trig,'END:VALARM','END:VEVENT'].join('\r\n'));
-  S.bills.forEach(b=>{if(b.status==='awaiting')add('due-'+b.id,b.due,'Pay '+b.name+' – '+money(b.amount),accName(b.acc)+' · due '+b.due,'-P1DT15H')});
-  for(let m=cm;mi(m)<=mi(end.slice(0,7));m=shift(m,1))S.providers.forEach(p=>{if(slot(p,m)&&!S.bills.some(x=>x.pid===p.id&&x.month===m)){const d=dayIn(m,p.day);if(d>=T&&d<=end)add('exp-'+p.id+'-'+m,d,'Invoice expected: '+p.name+' (~'+money(amountFor(p,m))+')',accName(p.acc),'PT9H')}});
-  if(!ev.length){toast('Nothing to export');return}
+  S.bills.forEach(b=>{if(b.status==='awaiting'){const a=parse(b.due);let k=0;while(k<3){a.setDate(a.getDate()-1);if(a.getDay()%6)k++}const n=Math.round((parse(b.due)-a)/864e5);add('due-'+b.id,b.due,'Pay '+b.name+' – '+money(b.amount),accName(b.acc)+' · due '+b.due,'-P'+(n-1)+'DT15H')}});
+  if(!ev.length){toast('No invoices awaiting payment');return}
   const text=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Overhead tracker//EN','CALSCALE:GREGORIAN',...ev,'END:VCALENDAR'].join('\r\n')+'\r\n';
   saveFile('overhead-calendar-'+today()+'.ics',text,'text/calendar','Calendar file','Calendar (ICS)')}
 function importDlg(){const f=$('#frm');
