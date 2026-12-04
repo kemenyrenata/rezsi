@@ -88,7 +88,7 @@ const mlabel=(m,short)=>{const[y,n]=m.split('-').map(Number);return new Date(y,n
 const dayIn=(m,day)=>{const[y,n]=m.split('-').map(Number);return m+'-'+pad(Math.min(day||1,new Date(y,n,0).getDate()))};
 const slot=(p,m)=>{const n=mi(m)-mi(p.start);return n>=0&&n%FREQ[p.freq].m===0&&(!p.end||m<=p.end)};
 const amountFor=(p,m)=>{let a=p.amount;(p.changes||[]).slice().sort((x,y)=>x.from<y.from?-1:1).forEach(c=>{if(c.from<=m)a=c.amount});return a};
-let S={cur:'Ft',accounts:[],providers:[],bills:[],meters:[],readings:[]},view='all',mode='month',pf=[],from=shift(today().slice(0,7),-11),to=today().slice(0,7),mon=today().slice(0,7),ready=false,ref=null,saveT;
+let S={cur:'Ft',accounts:[],providers:[],bills:[],meters:[],readings:[]},view='all',mode='month',pf=[],pa='all',from=shift(today().slice(0,7),-11),to=today().slice(0,7),mon=today().slice(0,7),ready=false,ref=null,saveT;
 
 function fd(s){const d=parse(s),o={day:'numeric',month:'short'};if(d.getFullYear()!==new Date().getFullYear())o.year='numeric';return d.toLocaleDateString(undefined,o)}
 function rel(s){const n=diff(s);return n===0?'today':n===1?'tomorrow':n===-1?'yesterday':n>0?'in '+n+' days':Math.abs(n)+' days ago'}
@@ -202,7 +202,8 @@ function adhoc(){if(!S.accounts.length){toast('Create an account first');return}
     {key:'amount',label:'Amount',type:'number',value:''},
     {key:'due',label:'Due date',type:'date',value:dayIn(mon,parseInt(today().slice(8)))},
     {key:'month',label:'Belongs to month',type:'month',value:mon}]},v=>{
-    S.bills.push({id:uid(),pid:null,adhoc:true,name:v.name,acc:v.acc,month:v.month,status:parseFloat(v.amount)<0?'paid':'awaiting',amount:parseFloat(v.amount)||0,due:v.due,paid:parseFloat(v.amount)<0?today():null});mon=v.month})}
+    const nm=v.name.trim().toLowerCase(),mp=S.providers.find(p=>p.name.trim().toLowerCase()===nm&&p.acc===v.acc)||S.providers.find(p=>p.name.trim().toLowerCase()===nm);
+    S.bills.push({id:uid(),pid:mp?mp.id:null,adhoc:true,name:mp?mp.name:v.name,acc:v.acc,month:v.month,status:parseFloat(v.amount)<0?'paid':'awaiting',amount:parseFloat(v.amount)||0,due:v.due,paid:parseFloat(v.amount)<0?today():null});mon=v.month})}
 function record(id,m){const p=prov(id);m=m||mon;
   openForm({title:'Invoice received: '+p.name,submit:'Save as awaiting payment',fields:[
     {key:'amount',label:'Actual amount',type:'number',value:amountFor(p,m)},
@@ -221,7 +222,7 @@ function editBill(id){const b=bill(id),paid=b.status==='paid';
 /* ---------- render ---------- */
 function items(m){const inV=a=>view==='all'||a===view;
   return{b:S.bills.filter(x=>x.month===m&&inV(x.acc)),
-    e:S.providers.filter(p=>inV(p.acc)&&slot(p,m)&&!S.bills.some(x=>x.pid===p.id&&x.month===m)).map(p=>({p,date:dayIn(m,p.day)}))}}
+    e:S.providers.filter(p=>inV(p.acc)&&slot(p,m)&&!S.bills.some(x=>x.pid===p.id&&x.month===m&&!x.adhoc)).map(p=>({p,date:dayIn(m,p.day)}))}}
 function attn(m){const T=today(),{b,e}=items(m);return e.filter(x=>x.date<T).length+b.filter(x=>x.status==='awaiting'&&x.due<T).length}
 function row(k,name,acc,meta,amt,est,btns){
   return `<li class="row ${k}"><div class="main"><b>${esc(name)}</b>${(view==='all'||mode==='prov')&&acc?`<span class="acc">${esc(accName(acc))}</span>`:''}<div class="meta">${meta}</div></div><div class="side"><div class="amt">${amt==null?'':money(amt)}${est?'<small> est.</small>':''}</div><div class="btns">${btns}</div></div></li>`}
@@ -288,17 +289,37 @@ function renderMeters(){
   h+=`<div class="bar"><button class="pri" data-act="addm">+ Meter</button></div>`;
   $('#app').innerHTML=h;
 }
-const pkey=b=>b.pid||'n:'+b.name;
-function provList(){const m={};S.providers.forEach(p=>m[p.id]={k:p.id,n:p.name});S.bills.forEach(b=>{const k=pkey(b);if(!m[k])m[k]={k,n:b.name}});return Object.values(m).sort((a,b)=>a.n.localeCompare(b.n))}
+const cmp=v=>Math.abs(v)>=1000?(v/1000).toFixed(Math.abs(v)>=10000?0:1).replace(/\.0$/,'')+'k':String(Math.round(v));
+function chartSvg(ms,rows,col,nm){const n=ms.length,W=n*34+8,H=200,top=22,bot=34,pos=rows.map(r=>r.reduce((s,x)=>s+(x.v>0?x.v:0),0)),neg=rows.map(r=>r.reduce((s,x)=>s+(x.v<0?x.v:0),0)),mx=Math.max(0,...pos),mn=Math.min(0,...neg),rng=(mx-mn)||1,u=(H-top-bot)/rng,z=top+mx*u;
+  let g=`<line x1="0" x2="${W}" y1="${z}" y2="${z}" style="stroke:var(--line)"/>`;
+  ms.forEach((m,i)=>{const x=4+i*34,mo=+m.slice(5);let up=z,dn=z;
+    rows[i].forEach(s=>{if(!s.v)return;const h=Math.max(Math.abs(s.v)*u,1),y=s.v>0?(up-=h):dn;if(s.v<0)dn+=h;
+      g+=`<rect x="${x}" y="${y}" width="26" height="${h}" style="fill:${col[s.k]};stroke:var(--card);stroke-width:.6" opacity="${s.v<0?.6:1}"><title>${mlabel(m)} · ${esc(nm[s.k]||'')}: ${money(s.v)}</title></rect>`});
+    const net=pos[i]+neg[i];
+    if(net)g+=`<text x="${x+13}" y="${pos[i]?up-4:dn+11}" text-anchor="middle" font-size="9.5" style="fill:var(--mute)">${cmp(net)}</text>`;
+    g+=`<text x="${x+13}" y="${H-20}" text-anchor="middle" font-size="10" style="fill:var(--mute)">${new Date(2000,mo-1,1).toLocaleDateString(undefined,{month:'short'})}</text>`;
+    if(mo===1||i===0)g+=`<text x="${x+13}" y="${H-7}" text-anchor="middle" font-size="9.5" style="fill:var(--mute)">${m.slice(0,4)}</text>`});
+  return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Invoiced amount per month, stacked by provider">${g}</svg>`}
+const pkey=b=>{if(b.pid)return b.pid;const n=(b.name||'').trim().toLowerCase(),p=S.providers.find(p=>p.name.trim().toLowerCase()===n&&p.acc===b.acc)||S.providers.find(p=>p.name.trim().toLowerCase()===n);return p?p.id:'n:'+n};
+function provList(){const m={};S.providers.forEach(p=>m[p.id]={k:p.id,n:p.name,acc:p.acc});S.bills.forEach(b=>{const k=pkey(b);if(!m[k])m[k]={k,n:b.name,acc:b.acc}});return Object.values(m).sort((a,b)=>a.n.localeCompare(b.n))}
 function renderProv(){
-  const T=today(),cm=T.slice(0,7),L=provList(),sel=pf.filter(k=>L.some(x=>x.k===k)),use=k=>!sel.length||sel.includes(k);
-  const B=S.bills.filter(b=>use(pkey(b))&&b.month>=from&&b.month<=to),G=[];
-  for(let m=from;mi(m)<=mi(to)&&mi(m)<=mi(cm);m=shift(m,1))S.providers.forEach(p=>{if(use(p.id)&&slot(p,m)&&!S.bills.some(x=>x.pid===p.id&&x.month===m)&&(m<cm||dayIn(m,p.day)<T))G.push({p,m})});
+  if(pa!=='all'&&!S.accounts.some(a=>a.id===pa))pa='all';const inA=a=>pa==='all'||a===pa;
+  const T=today(),cm=T.slice(0,7),L=provList().filter(x=>inA(x.acc)),sel=pf.filter(k=>L.some(x=>x.k===k)),use=k=>!sel.length||sel.includes(k);
+  const B=S.bills.filter(b=>inA(b.acc)&&use(pkey(b))&&b.month>=from&&b.month<=to),G=[];
+  for(let m=from;mi(m)<=mi(to)&&mi(m)<=mi(cm);m=shift(m,1))S.providers.forEach(p=>{if(inA(p.acc)&&use(p.id)&&slot(p,m)&&!S.bills.some(x=>x.pid===p.id&&x.month===m&&!x.adhoc)&&(m<cm||dayIn(m,p.day)<T))G.push({p,m})});
   const V=B.filter(b=>b.status!=='skipped'),sum=a=>a.reduce((s,b)=>s+b.amount,0);
   const P=V.filter(b=>b.status==='paid'),O=V.filter(b=>b.status==='awaiting');
-  let h=`<div class="tabs" style="flex-wrap:wrap;margin-top:14px"><button aria-pressed="${!sel.length}" data-act="pf" data-id="*">All providers</button>`+L.map(x=>`<button aria-pressed="${sel.includes(x.k)}" data-act="pf" data-id="${x.k}">${esc(x.n)}</button>`).join('')+`</div>`;
+  let h=(S.accounts.length>1?`<div class="tabs" style="flex-wrap:wrap;margin-top:14px"><button aria-pressed="${pa==='all'}" data-act="pa" data-id="all">All accounts</button>`+S.accounts.map(a=>`<button aria-pressed="${pa===a.id}" data-act="pa" data-id="${a.id}">${esc(a.name)}</button>`).join('')+`</div>`:'')+`<div class="tabs" style="flex-wrap:wrap;margin-top:${S.accounts.length>1?8:14}px"><button aria-pressed="${!sel.length}" data-act="pf" data-id="*">All providers</button>`+L.map(x=>`<button aria-pressed="${sel.includes(x.k)}" data-act="pf" data-id="${x.k}">${esc(x.n)}</button>`).join('')+`</div>`;
   h+=`<div class="mnav" style="align-items:flex-end"><label style="margin:0">From<input type="month" id="pFrom" value="${from}" style="width:11em"></label><label style="margin:0">To<input type="month" id="pTo" value="${to}" style="width:11em"></label></div><div class="tabs" style="margin-top:8px"><button data-act="pr" data-id="y">This year</button><button data-act="pr" data-id="12">Last 12 months</button><button data-act="pr" data-id="all">All time</button></div>`;
   h+=`<div class="sum"><div><b>${money(sum(V))}</b><small>total (${V.length} invoices)</small></div><div class="ok"><b>${money(sum(P))}</b><small>paid (${P.length})</small></div><div class="wait"><b>${money(sum(O))}</b><small>awaiting (${O.length})</small></div></div>`;
+  const cms=[];{let a=from;if(mi(to)-mi(a)>35)a=shift(to,-35);for(let m=a;mi(m)<=mi(to);m=shift(m,1))cms.push(m)}
+  if(cms.length&&V.length){
+    const tot={},nm={col:0};V.forEach(b=>{const k=pkey(b);tot[k]=(tot[k]||0)+Math.abs(b.amount);nm[k]=b.name});
+    const ord=Object.keys(tot).sort((a,b)=>tot[b]-tot[a]),tp=ord.slice(0,8),HUE=[195,28,262,142,335,48,215,8],col={},sk=k=>tp.includes(k)?k:'~';
+    tp.forEach((k,i)=>col[k]='hsl('+HUE[i]+' 55% 48%)');
+    const sers=[...tp];if(ord.length>8){sers.push('~');col['~']='var(--idle)';nm['~']='Other'}
+    const rows=cms.map(m=>sers.map(k=>({k,v:V.filter(b=>b.month===m&&sk(pkey(b))===k).reduce((s,b)=>s+b.amount,0)})));
+    h+=`<h2>Invoiced per month</h2><div style="background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px 6px 10px"><div style="overflow-x:auto">${chartSvg(cms,rows,col,nm)}</div><div style="display:flex;flex-wrap:wrap;gap:6px 14px;margin:8px 6px 0;font-size:13px;color:var(--mute)">${sers.map(k=>`<span style="display:inline-flex;align-items:center;gap:6px"><i style="width:10px;height:10px;border-radius:3px;display:inline-block;background:${col[k]}"></i>${esc(nm[k])}</span>`).join('')}</div></div>`}
   const by={};V.forEach(b=>{const k=pkey(b);(by[k]=by[k]||{n:b.name,acc:b.acc,c:0,s:0});by[k].c++;by[k].s+=b.amount});
   const ks=Object.keys(by);
   if(ks.length>1)h+=`<h2>Total by provider <span>${ks.length}</span></h2><ul>`+ks.sort((a,b)=>by[b].s-by[a].s).map(k=>row('idle',by[k].n,by[k].acc,by[k].c+' invoice'+(by[k].c>1?'s':''),by[k].s,false,'')).join('')+`</ul>`;
@@ -345,7 +366,7 @@ function render(){
   $('#app').innerHTML=h;
 }
 document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(!b)return;const id=b.dataset.id;
-  ({tab:()=>{view=id;mode='month';render()},provTab:()=>{mode='prov';render()},metTab:()=>{mode='meters';render()},addm:()=>{if(!S.accounts.length){toast('Create an account first');return}meterForm()},medit:()=>meterForm(S.meters.find(x=>x.id===id)),rread:()=>readForm(id),redit:()=>{const r=S.readings.find(x=>x.id===id);readForm(r.mid,r)},pf:()=>{pf=id==='*'?[]:pf.includes(id)?pf.filter(x=>x!==id):[...pf,id];render()},pr:()=>{const cm=today().slice(0,7);if(id==='y'){from=cm.slice(0,4)+'-01';to=cm.slice(0,4)+'-12'}else if(id==='12'){from=shift(cm,-11);to=cm}else{let lo=cm,hi=cm;S.providers.forEach(p=>{if(p.start<lo)lo=p.start});S.bills.forEach(b=>{if(b.month<lo)lo=b.month;if(b.month>hi)hi=b.month});from=lo;to=hi}render()},adda:addAccount,edita:editAccount,addp:addProvider,addo:adhoc,rec:()=>{const[a,m]=id.split('|');record(a,m)},pedit:()=>provForm(prov(id)),pay:()=>pay(id),bedit:()=>editBill(id),
+  ({tab:()=>{view=id;mode='month';render()},provTab:()=>{mode='prov';render()},pa:()=>{pa=id;render()},metTab:()=>{mode='meters';render()},addm:()=>{if(!S.accounts.length){toast('Create an account first');return}meterForm()},medit:()=>meterForm(S.meters.find(x=>x.id===id)),rread:()=>readForm(id),redit:()=>{const r=S.readings.find(x=>x.id===id);readForm(r.mid,r)},pf:()=>{pf=id==='*'?[]:pf.includes(id)?pf.filter(x=>x!==id):[...pf,id];render()},pr:()=>{const cm=today().slice(0,7);if(id==='y'){from=cm.slice(0,4)+'-01';to=cm.slice(0,4)+'-12'}else if(id==='12'){from=shift(cm,-11);to=cm}else{let lo=cm,hi=cm;S.providers.forEach(p=>{if(p.start<lo)lo=p.start});S.bills.forEach(b=>{if(b.month<lo)lo=b.month;if(b.month>hi)hi=b.month});from=lo;to=hi}render()},adda:addAccount,edita:editAccount,addp:addProvider,addo:adhoc,rec:()=>{const[a,m]=id.split('|');record(a,m)},pedit:()=>provForm(prov(id)),pay:()=>pay(id),bedit:()=>editBill(id),
     prev:()=>{mon=shift(mon,-1);render()},next:()=>{mon=shift(mon,1);render()},now:()=>{mon=today().slice(0,7);render()},goto:()=>{mon=id;render()},
     unskip:()=>{S.bills=S.bills.filter(x=>x.id!==id);save();render()},exj:exportJson,exc:exportCsv,exi:exportIcs,imp:importDlg})[b.dataset.act]()});
 document.addEventListener('change',e=>{if(e.target.id==='pFrom'||e.target.id==='pTo'){const v=e.target.value;if(v){if(e.target.id==='pFrom')from=v;else to=v;render()}}});
