@@ -59,6 +59,11 @@ input,select,textarea{display:block;width:100%;margin-top:4px;font:inherit;font-
 .note{margin:8px 0 0;font-size:13.5px;color:var(--bad)}
 .note .link{color:var(--bad);padding:2px 4px}
 textarea{resize:vertical}
+.rt{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:10px;font-size:14px}
+.rt th{text-align:left;color:var(--mute);font-weight:400;font-size:12.5px;padding:8px 10px}
+.rt td{padding:8px 10px;border-top:1px solid var(--line);white-space:nowrap}
+.rt .n{text-align:right}.rt .bad{color:var(--bad)}
+.rt button{padding:3px 9px;font-size:13px}
 </style>
 </head>
 <body>
@@ -240,15 +245,16 @@ function mcons(mid){let prev=null;return mreads(mid).map(r=>{const o={r,prev,con
   prev=r;return o})}
 function mrow(k,title,acc,meta,side,btns){return `<li class="row ${k}"><div class="main"><b>${esc(title)}</b>${S.accounts.length>1&&acc?`<span class="acc">${esc(accName(acc))}</span>`:''}<div class="meta">${meta}</div></div><div class="side"><div class="amt">${side}</div><div class="btns">${btns}</div></div></li>`}
 function meterForm(m){const n=!m;
-  m=m||{name:'',acc:view!=='all'?view:(S.accounts[0]||{}).id,unit:'kWh',day:1,start:mon};
+  m=m||{name:'',acc:view!=='all'?view:(S.accounts[0]||{}).id,unit:'kWh',day:1,freq:'monthly',start:mon};
   openForm({title:n?'New meter':'Edit meter',fields:[
     {key:'name',label:'Meter (for example Electricity or Water)',value:m.name},
     {key:'acc',label:'Account',type:'select',options:accOpts(),value:m.acc},
     {key:'unit',label:'Unit (kWh, m³ …)',value:m.unit},
-    {key:'day',label:'Read on day of month',type:'int',value:m.day},
+    {key:'freq',label:'Reading frequency',type:'select',options:[{v:'none',l:'No schedule (whenever I read it)'},...freqOpts],value:m.freq||'monthly'},
+    {key:'day',label:'Reading day of month',type:'int',value:m.day},
     {key:'start',label:'First reading month',type:'month',value:m.start}],
     extras:n?[]:[{label:'Delete',danger:true,fn:()=>{S.meters=S.meters.filter(x=>x.id!==m.id);S.readings=S.readings.filter(r=>r.mid!==m.id)}}]},v=>{
-    const o=n?{id:uid()}:m;Object.assign(o,{name:v.name,acc:v.acc,unit:v.unit,day:Math.min(31,Math.max(1,parseInt(v.day)||1)),start:v.start});if(n)S.meters.push(o)})}
+    const o=n?{id:uid()}:m;Object.assign(o,{name:v.name,acc:v.acc,unit:v.unit,freq:v.freq,day:Math.min(31,Math.max(1,parseInt(v.day)||1)),start:v.start});if(n)S.meters.push(o)})}
 function readForm(mid,r){const m=S.meters.find(x=>x.id===mid),n=!r;
   r=r||{date:today(),value:'',reset:false};
   openForm({title:(n?'New reading: ':'Edit reading: ')+m.name,submit:'Save reading',fields:[
@@ -257,7 +263,28 @@ function readForm(mid,r){const m=S.meters.find(x=>x.id===mid),n=!r;
     {key:'reset',label:'Meter replaced since the last reading?',type:'select',options:[{v:'',l:'No'},{v:'1',l:'Yes, the counter restarted'}],value:r.reset?'1':''}],
     extras:n?[]:[{label:'Delete',danger:true,fn:()=>{S.readings=S.readings.filter(x=>x.id!==r.id)}}]},v=>{
     const o=n?{id:uid(),mid}:r;Object.assign(o,{date:v.date,value:parseFloat(v.value)||0,reset:v.reset==='1'});if(n)S.readings.push(o);mon=v.date.slice(0,7)})}
-function mattn(m){const T=today();return S.meters.filter(x=>m>=x.start&&!S.readings.some(r=>r.mid===x.id&&r.date.slice(0,7)===m)&&dayIn(m,x.day)<T).length}
+function mslot(x,m){const f=x.freq||'monthly';if(f==='none'||!FREQ[f])return false;const n=mi(m)-mi(x.start);return n>=0&&n%FREQ[f].m===0}
+function mmonths(mid){const r={};mcons(mid).forEach(o=>{if(o.cons==null)return;const dd=o.cons/o.days,st=parse(o.prev.date);for(let i=1;i<=o.days;i++){const k=iso(new Date(st.getFullYear(),st.getMonth(),st.getDate()+i)).slice(0,7);r[k]=r[k]||{v:0,est:false};r[k].v+=dd;if(o.days>45)r[k].est=true}});return r}
+function mchart(ms,mm,unit){const n=ms.length,W=n*34+8,H=170,top=20,bot=34,vals=ms.map(m=>(mm[m]||{}).v||0),mx=Math.max(...vals,0)||1,u=(H-top-bot)/mx,z=H-bot;
+  const mc=v=>v>=1000?(v/1000).toFixed(1).replace(/\.0$/,'')+'k':v>=100?String(Math.round(v)):String(Math.round(v*10)/10);
+  let g=`<line x1="0" x2="${W}" y1="${z}" y2="${z}" style="stroke:var(--line)"/>`;
+  ms.forEach((m,i)=>{const v=vals[i],x=4+i*34,h=v?Math.max(v*u,1):0,mo=+m.slice(5),e=(mm[m]||{}).est;
+    g+=`<rect x="${x}" y="${z-h}" width="26" height="${h}" rx="3" style="fill:var(--acc)" opacity="${e?.5:1}"><title>${mlabel(m)}: ${fmtN(Math.round(v*100)/100)} ${esc(unit)}${e?' (estimated, spread over a longer interval)':''}</title></rect>`;
+    if(v)g+=`<text x="${x+13}" y="${z-h-4}" text-anchor="middle" font-size="9.5" style="fill:var(--mute)">${mc(v)}</text>`;
+    g+=`<text x="${x+13}" y="${H-20}" text-anchor="middle" font-size="10" style="fill:var(--mute)">${new Date(2000,mo-1,1).toLocaleDateString(undefined,{month:'short'})}</text>`;
+    if(mo===1||i===0)g+=`<text x="${x+13}" y="${H-7}" text-anchor="middle" font-size="9.5" style="fill:var(--mute)">${m.slice(0,4)}</text>`});
+  return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Consumption per month in ${esc(unit)}">${g}</svg>`}
+function lchart(os,unit){const W=340,H=180,L=10,R=10,T=26,B=26,vs=os.map(o=>o.r.value),mn0=Math.min(...vs),mx0=Math.max(...vs),pd=(mx0-mn0)*.15||1,mn=mn0-pd,mx=mx0+pd,t0=parse(os[0].r.date).getTime(),sp=parse(os[os.length-1].r.date).getTime()-t0||1;
+  const X=o=>os.length>1?L+(parse(o.r.date).getTime()-t0)/sp*(W-L-R):W/2,Y=v=>T+(mx-v)/(mx-mn)*(H-T-B);
+  let g='',seg=[];const flush=()=>{if(seg.length>1)g+=`<polyline points="${seg.join(' ')}" fill="none" style="stroke:var(--acc);stroke-width:2"/>`;seg=[]};
+  os.forEach(o=>{if(o.r.reset)flush();seg.push(X(o).toFixed(1)+','+Y(o.r.value).toFixed(1))});flush();
+  os.forEach((o,i)=>{const x=X(o).toFixed(1),y=Y(o.r.value).toFixed(1),n=os.length,show=n<=6||i===0||i===n-1,anc=n>1&&i===0?'start':n>1&&i===n-1?'end':'middle';
+    g+=`<circle cx="${x}" cy="${y}" r="3.5" style="fill:${o.flag?'var(--bad)':'var(--acc)'}"><title>${fd(o.r.date)}: ${fmtN(o.r.value)} ${esc(unit)}${o.cons!=null?' (used '+fmtN(o.cons)+')':''}</title></circle>`;
+    if(show)g+=`<text x="${x}" y="${y-8}" text-anchor="${anc}" font-size="10" style="fill:var(--ink)">${fmtN(o.r.value)}</text>`});
+  g+=`<text x="${L}" y="${H-8}" font-size="10" style="fill:var(--mute)">${fd(os[0].r.date)}</text>`;
+  if(os.length>1)g+=`<text x="${W-R}" y="${H-8}" text-anchor="end" font-size="10" style="fill:var(--mute)">${fd(os[os.length-1].r.date)}</text>`;
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Meter readings over time in ${esc(unit)}" style="display:block;width:100%;max-width:560px">${g}</svg>`}
+function mattn(m){const T=today();return S.meters.filter(x=>mslot(x,m)&&!S.readings.some(r=>r.mid===x.id&&r.date.slice(0,7)===m)&&dayIn(m,x.day)<T).length}
 function readRow(x,o){const r=o.r,u=esc(x.unit);let meta=`Read ${fd(r.date)}`,k='ok';
   if(r.reset)meta+=' · meter replaced, new counter';
   else if(o.flag){k='bad';meta=`Read ${fd(r.date)} · lower than the previous reading (${fmtN(o.prev.value)} ${u}). Edit it if the meter was replaced`}
@@ -275,8 +302,10 @@ function renderMeters(){
   S.meters.slice().sort((a,b)=>a.name.localeCompare(b.name)).forEach(x=>{
     const cs=mcons(x.id),inM=cs.filter(o=>o.r.date.slice(0,7)===mon);
     if(inM.length){done++;inM.forEach(o=>rows.push(readRow(x,o)))}
-    else if(mon>=x.start){const d=dayIn(mon,x.day),l=d<T,last=cs.filter(o=>o.r.date.slice(0,7)<mon).pop();l?late++:soon++;
-      rows.push(mrow(l?'bad':'idle',x.name,x.acc,`Reading expected ${fd(d)} (${rel(d)})${l?', not recorded yet':''}${last?' · last: '+fmtN(last.r.value)+' '+esc(x.unit)+' on '+fd(last.r.date):''}`,'',btn('rread',x.id,'Enter reading',1)))}});
+    else if(mon>=x.start){const last=cs.filter(o=>o.r.date.slice(0,7)<mon).pop(),lt=last?' · last: '+fmtN(last.r.value)+' '+esc(x.unit)+' on '+fd(last.r.date):'';
+      if(mslot(x,mon)){const d=dayIn(mon,x.day),l=d<T;l?late++:soon++;rows.push(mrow(l?'bad':'idle',x.name,x.acc,`Reading expected ${fd(d)} (${rel(d)})${l?', not recorded yet':''}${lt}`,'',btn('rread',x.id,'Enter reading',1)))}
+      else{let nx='';if((x.freq||'monthly')!=='none')for(let m=shift(mon,1),i=0;i<12;m=shift(m,1),i++)if(mslot(x,m)){nx=mlabel(m);break}
+        rows.push(mrow('idle',x.name,x.acc,(nx?`Not due this month · next reading ${nx}`:'No reading schedule')+lt,'',btn('rread',x.id,'Enter reading')))}}});
   h+=`<div class="sum"><div class="bad"><b>${late}</b><small>readings overdue</small></div><div class="wait"><b>${soon}</b><small>still to read</small></div><div class="ok"><b>${done}</b><small>meters read</small></div></div>`;
   h+=`<h2>${mlabel(mon)} <span>${S.meters.length} meter${S.meters.length>1?'s':''}</span></h2>`+(rows.length?`<ul>${rows.join('')}</ul>`:`<p class="empty">No readings due this month.</p>`);
   const f0=shift(mon,-11);
@@ -285,7 +314,10 @@ function renderMeters(){
     const u=esc(x.unit),os=mcons(x.id).filter(o=>{const m=o.r.date.slice(0,7);return m>=f0&&m<=mon});
     const sum=os.reduce((s,o)=>s+(o.cons||0),0),days=os.reduce((s,o)=>s+(o.cons!=null?o.days:0),0);
     h+=`<h3 style="font-size:14px;font-weight:600;margin:16px 0 6px">${esc(x.name)} <span class="meta" style="font-weight:400">${days?fmtN(sum)+' '+u+' in total · '+fmtN(sum/days)+' per day':''}</span> <button class="link" data-act="rread" data-id="${x.id}">Add reading</button><button class="link" data-act="medit" data-id="${x.id}">Edit meter</button></h3>`;
-    h+=os.length?`<ul>${os.slice().reverse().map(o=>mrow(o.flag?'bad':'idle',fd(o.r.date),'',o.r.reset?'Meter replaced':o.flag?'Lower than the previous reading':o.cons!=null?`Used ${fmtN(o.cons)} ${u} in ${o.days} days`:'First reading',`${fmtN(o.r.value)} ${u}`,btn('redit',o.r.id,'Edit'))).join('')}</ul>`:`<p class="empty">No readings in this period.</p>`});
+    if(os.length)h+=`<p class="meta" style="margin:10px 2px 4px">Meter readings</p><div style="background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px 10px">${lchart(os,x.unit)}</div>`;
+    const mm=mmonths(x.id),m12=[];for(let m=f0;mi(m)<=mi(mon);m=shift(m,1))m12.push(m);
+    if(m12.some(m=>(mm[m]||{}).v>0))h+=`<p class="meta" style="margin:12px 2px 4px">Use per month</p><div style="overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px 6px">${mchart(m12,mm,x.unit)}</div>`+(m12.some(m=>(mm[m]||{}).est)?`<p class="meta" style="margin:4px 2px 0">Lighter bars are estimates: use between two readings far apart is spread evenly over the days in between.</p>`:'');
+    h+=os.length?`<p class="meta" style="margin:12px 2px 4px">Readings and use between readings</p><div style="overflow-x:auto"><table class="rt"><thead><tr><th>Date</th><th class="n">Reading</th><th class="n">Used</th><th class="n">Days</th><th></th></tr></thead><tbody>${os.slice().reverse().map(o=>`<tr><td>${fd(o.r.date)}</td><td class="n">${fmtN(o.r.value)} ${u}</td><td class="n${o.flag?' bad':''}">${o.cons!=null?'+'+fmtN(o.cons)+' '+u:o.r.reset?'new meter':o.flag?'check':'–'}</td><td class="n">${o.days||'–'}</td><td class="n">${btn('redit',o.r.id,'Edit')}</td></tr>`).join('')}</tbody></table></div>`:`<p class="empty">No readings in this period.</p>`});
   h+=`<div class="bar"><button class="pri" data-act="addm">+ Meter</button></div>`;
   $('#app').innerHTML=h;
 }
